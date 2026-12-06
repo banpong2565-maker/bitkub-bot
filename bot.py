@@ -1767,7 +1767,6 @@ def execute_sell(client, notifier, opportunity):
                 "Reconcile the actual BUY fill before selling."
             )
             print(message)
-            notify_trade(notifier, "[LIVE] Sell blocked: cost basis unknown", opportunity, message)
             return
         if amount > tracked_amount * 1.000001:
             message = (
@@ -1775,7 +1774,6 @@ def execute_sell(client, notifier, opportunity):
                 f"tracked position {tracked_amount:.8f}; refusing unsafe cost allocation."
             )
             print(message)
-            notify_trade(notifier, "[LIVE] Sell blocked: quantity mismatch", opportunity, message)
             return
         try:
             live_ticker = client.get_ticker(opportunity["symbol"])
@@ -1786,7 +1784,6 @@ def execute_sell(client, notifier, opportunity):
         if live_bid <= 0:
             message = f"[🛑 SELL BLOCKED] {coin}: no valid live bid; no order submitted."
             print(message)
-            notify_trade(notifier, "[LIVE] Sell blocked: no live bid", opportunity, message)
             return
         opportunity["price"] = live_bid
         value_thb = amount * live_bid
@@ -1838,7 +1835,6 @@ def execute_sell(client, notifier, opportunity):
         mark_traded(opportunity["symbol"])
         detail = f"Dry run sold. PnL: {net_profit:,.2f} THB. Reason: {reason}"
         print(detail)
-        notify_trade(notifier, f"[DRY RUN] Exit: {reason}", opportunity, detail)
         return
 
     # เทรดจริง (Live)
@@ -1896,7 +1892,6 @@ def execute_sell(client, notifier, opportunity):
             else:
                 # Unknown fill state: do not book profit or withdraw money.
                 print(f"[🛑 SELL VERIFY] Could not verify order {order_id}; leaving position state intact: {order_info.get('message') or order_info.get('error')}")
-                notify_trade(notifier, "[LIVE] Sell pending verification", opportunity, f"Order {order_id} accepted but fill status is unknown. No profit was locked.")
                 return
 
         if order_status not in (None, "filled"):
@@ -1904,10 +1899,6 @@ def execute_sell(client, notifier, opportunity):
             if PROFIT_ONLY_SELL_ENABLED:
                 # Never convert a protected limit exit into a market sell: the
                 # bid can move between this check and the exchange matching engine.
-                notify_trade(
-                    notifier, "[LIVE] Sell not filled", opportunity,
-                    f"Order {order_id} status={order_status}. Protected limit remains the only allowed exit; no market retry."
-                )
                 return
             # Legacy fallback only applies when profit-only protection is disabled.
             try:
@@ -1939,7 +1930,6 @@ def execute_sell(client, notifier, opportunity):
             except Exception as fallback_exc:
                 print(f"[SELL FALLBACK] failed: {fallback_exc}")
             if order_status not in (None, "filled"):
-                notify_trade(notifier, "[LIVE] Sell not filled", opportunity, f"Order {order_id} status={order_status}. Position remains protected; no profit locked.")
                 return
 
         # Exact PnL after both sides of fees. Prefer Bitkub's actual matched
@@ -2056,7 +2046,6 @@ def execute_sell(client, notifier, opportunity):
         mark_traded(opportunity["symbol"])
         detail = f"Live sell failed: {order_res.get('message') or order_res.get('error')}"
         print(detail)
-        notify_trade(notifier, "[LIVE] Sell failed", opportunity, detail)
         try:
             trade_logger.log_trade({
                 "timestamp": datetime.now().isoformat(),
@@ -2270,7 +2259,6 @@ def execute_buy(client, notifier, opportunity, thb_balance, total_value):
         mark_traded(opportunity["symbol"])
         detail = f"Dry run bought. All available THB used. Score: {opportunity.get('score', 0)}"
         print(detail)
-        notify_trade(notifier, "[DRY RUN] Buy executed", opportunity, detail)
         try:
             trade_logger.log_trade({
                 "timestamp": datetime.now().isoformat(),
@@ -2303,7 +2291,6 @@ def execute_buy(client, notifier, opportunity, thb_balance, total_value):
         mark_traded(opportunity["symbol"])
         detail = f"Skipped live buy because {open_order_count} open order(s) already exist"
         print(detail)
-        notify_trade(notifier, "[LIVE] Buy skipped", opportunity, detail)
         return
     current_order_type = config.ORDER_TYPE_BUY
     current_post_only = config.POST_ONLY
@@ -2342,7 +2329,6 @@ def execute_buy(client, notifier, opportunity, thb_balance, total_value):
             mark_traded(opportunity["symbol"])
             detail = f"Buy FAILED {opportunity.get('symbol')} – Missing order ID"
             print(detail)
-            notify_trade(notifier, "[LIVE] Buy failed", opportunity, detail)
             try:
                 trade_logger.log_trade({
                     "timestamp": datetime.now().isoformat(),
@@ -2493,7 +2479,6 @@ def execute_buy(client, notifier, opportunity, thb_balance, total_value):
         error_code = order_res.get('error')
         detail = f"Buy FAILED {opportunity.get('symbol')} – Error {error_code}: {order_res.get('message') or 'No message'}"
         print(detail)
-        notify_trade(notifier, "[LIVE] Buy failed", opportunity, detail)
         try:
             trade_logger.log_trade({
                 "timestamp": datetime.now().isoformat(),
