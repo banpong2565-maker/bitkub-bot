@@ -620,6 +620,55 @@ def sync_position_state(client: BitkubClient, asset_balances: dict, current_pric
             updated = True
         else:
             state = position_state[coin]
+
+            # Reconcile a small BUY-fill quantity discrepancy against Bitkub's
+            # available balance. This is only allowed for positions with a
+            # recorded cost basis and when no open order can be reserving coins.
+            # Keep total THB cost unchanged; only correct the coin quantity.
+            tracked_amount = safe_float(state.get("initial_amount", 0.0))
+            tracked_cost = safe_float(state.get("cost_thb", 0.0))
+            if (
+                not config.DRY_RUN
+                and state.get("cost_basis_verified") is not False
+                and tracked_amount > 0
+                and tracked_cost > 0
+                and amount > tracked_amount
+            ):
+                quantity_delta_rate = (amount - tracked_amount) / tracked_amount
+                fee_rate = max(safe_float(config.TRADING_FEE_RATE), 0.0)
+                # Allow at most twice the configured per-side fee, capped at 1%.
+                # Larger differences may be deposits/manual trades and must not
+                # be silently assigned to this position's historical cost basis.
+                reconcile_limit = min(max(fee_rate * 2.0, 0.001), 0.01)
+                has_open_orders = True
+                try:
+                    has_open_orders = get_open_order_count(client, f"{coin}_thb") > 0
+                except Exception as exc:
+                    print(f"[Position Sync] Could not verify open orders for {coin}; quantity unchanged: {exc}")
+
+                if not has_open_orders and quantity_delta_rate <= reconcile_limit:
+                    old_amount = tracked_amount
+                    state["initial_amount"] = amount
+                    state["quantity_reconciled_at"] = datetime.now().isoformat(timespec="seconds")
+                    state["quantity_reconcile_delta"] = amount - old_amount
+                    state["cost_basis_source"] = (
+                        str(state.get("cost_basis_source") or "buy_execution")
+                        + "+small_balance_reconciliation"
+                    )
+                    updated = True
+                    print(
+                        f"[Position Sync] {coin}: reconciled quantity "
+                        f"{old_amount:.8f} -> {amount:.8f} "
+                        f"(+{amount - old_amount:.8f}, {quantity_delta_rate * 100:.4f}%). "
+                        f"Historical THB cost preserved at {tracked_cost:.8f}."
+                    )
+                elif quantity_delta_rate > reconcile_limit:
+                    print(
+                        f"[Position Sync] {coin}: balance exceeds tracked quantity by "
+                        f"{quantity_delta_rate * 100:.4f}% (limit {reconcile_limit * 100:.4f}%); "
+                        "manual/external balance change possible, leaving position unchanged."
+                    )
+
             if price > state.get("highest_price", 0.0):
                 state["highest_price"] = price
                 updated = True
@@ -2421,6 +2470,8 @@ def execute_buy(client, notifier, opportunity, thb_balance, total_value):
                 "atr_at_entry": atr,
                 "initial_amount": new_amount,
                 "cost_thb": actual_cost_thb,
+                "cost_basis_verified": True,
+                "cost_basis_source": "buy_execution",
                 "tp1_sold": False,
                 "tp2_sold": False,
                 "opened_at": datetime.now().isoformat(timespec="seconds"),
