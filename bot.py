@@ -12,7 +12,7 @@ import json
 import requests
 import os
 import config
-from execution_safety import extract_fresh_thb_balance, is_confirmed_completed_buy
+from execution_safety import extract_fresh_thb_balance, is_confirmed_completed_buy, has_verified_cost_basis
 
 # Helper to safely format floats in logs – returns 'N/A' for None values
 
@@ -1810,7 +1810,7 @@ def execute_sell(client, notifier, opportunity):
     tracked_amount = safe_float(state_for_sell.get("initial_amount", 0.0))
     tracked_cost = safe_float(state_for_sell.get("cost_thb", 0.0))
     if not config.DRY_RUN:
-        if state_for_sell.get("cost_basis_verified") is False or tracked_amount <= 0 or tracked_cost <= 0:
+        if not has_verified_cost_basis(state_for_sell) or tracked_amount <= 0 or tracked_cost <= 0:
             message = (
                 f"[🛑 SELL BLOCKED] {coin}: cost basis is not verified "
                 f"(tracked_amount={tracked_amount:.8f}, tracked_cost={tracked_cost:.4f}). "
@@ -2180,6 +2180,18 @@ def execute_buy(client, notifier, opportunity, thb_balance, total_value):
             f"{opportunity['symbol'].upper()} (Bitkub Error 61)."
         )
         return
+
+    # A balance-only or partially reconciled position must not be followed
+    # by another BUY: doing so could compound an unknown cost basis or duplicate
+    # an order whose earlier fill is still being reconciled.
+    if not config.DRY_RUN:
+        existing_position = position_state.get(opportunity.get("coin", "").upper())
+        if existing_position is not None and not has_verified_cost_basis(existing_position):
+            print(
+                f"[🛑 BUY BLOCKED] {opportunity['symbol'].upper()}: an existing "
+                "position has an unverified cost basis; reconcile it before buying more."
+            )
+            return
 
     # Refresh the cash balance immediately before placing a live buy so the
     # order size reflects the actual THB available at that moment.
