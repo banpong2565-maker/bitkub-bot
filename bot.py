@@ -2347,6 +2347,35 @@ def execute_buy(client, notifier, opportunity, thb_balance, total_value):
         current_order_type = "limit"
         is_ioc = True
 
+    # Fail closed if any order for this pair is still open, or if the
+    # read-only open-order check itself is unavailable. This prevents a partial
+    # or status-unknown BUY from being duplicated on a later scan.
+    try:
+        open_orders_response = client.get_open_orders(opportunity["symbol"])
+        if (
+            not isinstance(open_orders_response, dict)
+            or open_orders_response.get("error") != 0
+            or not isinstance(open_orders_response.get("result"), list)
+        ):
+            print(
+                f"[🛑 BUY BLOCKED] {opportunity['symbol'].upper()}: "
+                "could not verify open orders; refusing a potentially duplicate BUY."
+            )
+            return
+        if open_orders_response["result"]:
+            print(
+                f"[🛑 BUY BLOCKED] {opportunity['symbol'].upper()}: "
+                f"{len(open_orders_response['result'])} open order(s) already exist; "
+                "reconcile or close them before another BUY."
+            )
+            return
+    except Exception as open_order_exc:
+        print(
+            f"[🛑 BUY BLOCKED] {opportunity['symbol'].upper()}: "
+            f"open-order verification failed: {open_order_exc}"
+        )
+        return
+
     order_res = client.place_bid(
         symbol=opportunity["symbol"],
         amount=amount_thb,
