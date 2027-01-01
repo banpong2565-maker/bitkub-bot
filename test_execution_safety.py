@@ -77,3 +77,26 @@ def test_accepts_only_confirmed_completed_buy(order_result, order_info):
 def test_rejects_unconfirmed_or_incomplete_buy(order_result, order_info):
     from execution_safety import is_confirmed_completed_buy
     assert not is_confirmed_completed_buy(order_result, order_info)
+
+
+
+@pytest.mark.parametrize("position", [
+    {"cost_basis_verified": True, "initial_amount": 1, "cost_thb": 100, "entry_price": 100},
+])
+def test_accepts_explicit_verified_cost_basis(position):
+    from execution_safety import has_verified_cost_basis
+    assert has_verified_cost_basis(position)
+
+
+@pytest.mark.parametrize("position", [
+    None,
+    {},
+    {"cost_basis_verified": False, "initial_amount": 1, "cost_thb": 100, "entry_price": 100},
+    {"cost_basis_verified": None, "initial_amount": 1, "cost_thb": 100, "entry_price": 100},
+    {"cost_basis_verified": True, "initial_amount": 0, "cost_thb": 100, "entry_price": 100},
+    {"cost_basis_verified": True, "initial_amount": 1, "cost_thb": -1, "entry_price": 100},
+    {"cost_basis_verified": True, "initial_amount": float("nan"), "cost_thb": 100, "entry_price": 100},
+])
+def test_rejects_unverified_cost_basis(position):
+    from execution_safety import has_verified_cost_basis
+    assert not has_verified_cost_basis(position)
