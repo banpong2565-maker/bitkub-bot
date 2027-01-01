@@ -12,7 +12,7 @@ import json
 import requests
 import os
 import config
-from execution_safety import extract_fresh_thb_balance
+from execution_safety import extract_fresh_thb_balance, is_confirmed_completed_buy
 
 # Helper to safely format floats in logs – returns 'N/A' for None values
 
@@ -630,7 +630,7 @@ def sync_position_state(client: BitkubClient, asset_balances: dict, current_pric
             tracked_cost = safe_float(state.get("cost_thb", 0.0))
             if (
                 not config.DRY_RUN
-                and state.get("cost_basis_verified") is not False
+                and state.get("cost_basis_verified") is True
                 and tracked_amount > 0
                 and tracked_cost > 0
                 and amount > tracked_amount
@@ -2398,6 +2398,7 @@ def execute_buy(client, notifier, opportunity, thb_balance, total_value):
         # the scan-time ticker, so recorded entry cost is as close to the fill
         # as the exchange API allows. This does not place or retry any order.
         info_result = {}
+        order_info_response = None
         if order_id:
             try:
                 order_info_response = client.get_order_info(opportunity["symbol"], order_id, "buy")
@@ -2415,6 +2416,21 @@ def execute_buy(client, notifier, opportunity, thb_balance, total_value):
                     print(f"[BUY fill info] Order-info unavailable: {order_info_response.get('message', 'unknown response') if isinstance(order_info_response, dict) else 'invalid response'}")
             except Exception as fill_exc:
                 print(f"[BUY fill info] Order-info lookup failed: {fill_exc}")
+
+        if not is_confirmed_completed_buy(result, order_info_response):
+            info_status = (
+                (order_info_response.get("result") or {}).get("status", "unknown")
+                if isinstance(order_info_response, dict) else "unknown"
+            )
+            print(
+                f"[🛑 BUY NOT ACCOUNTED] {opportunity['symbol'].upper()} order={order_id} "
+                f"status={info_status}: Bitkub has not confirmed a complete fill with "
+                "usable received quantity and fill history. No verified position, "
+                "FILLED ledger entry, success alert, or retry will be created. "
+                "Reconcile the exchange balance/order history before further trading."
+            )
+            mark_traded(opportunity["symbol"])
+            return
 
         actual_price, received_amount, actual_cost_thb, price_from_history = extract_buy_fill_details(
             result, info_result, entry_price, amount_thb, config.TRADING_FEE_RATE
