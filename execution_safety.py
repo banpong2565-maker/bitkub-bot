@@ -31,3 +31,50 @@ def extract_fresh_thb_balance(response: Any) -> Optional[float]:
     if not math.isfinite(balance) or balance < 0:
         return None
     return balance
+
+
+
+def is_confirmed_completed_buy(order_result: Any, order_info_response: Any) -> bool:
+    """Accept BUY accounting only when Bitkub confirms a fully matched order.
+
+    An order acknowledgement is not proof of a fill. Partial, open, cancelled,
+    unknown, or incomplete responses must not create a verified cost basis.
+    """
+    if not isinstance(order_result, dict) or not isinstance(order_info_response, dict):
+        return False
+    if order_info_response.get("error") != 0:
+        return False
+
+    info = order_info_response.get("result")
+    if not isinstance(info, dict) or str(info.get("status", "")).lower() != "filled":
+        return False
+    if info.get("partial_filled") is not False:
+        return False
+
+    try:
+        filled = float(info.get("filled"))
+        remaining = float(info.get("remaining"))
+        received = float(order_result.get("rec"))
+    except (TypeError, ValueError):
+        return False
+
+    if not all(math.isfinite(x) for x in (filled, remaining, received)):
+        return False
+    if filled <= 0 or remaining != 0 or received <= 0:
+        return False
+
+    history = info.get("history")
+    if not isinstance(history, list) or not history:
+        return False
+    valid_fills = 0
+    for fill in history:
+        if not isinstance(fill, dict):
+            continue
+        try:
+            rate = float(fill.get("rate"))
+            amount = float(fill.get("amount"))
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(rate) and math.isfinite(amount) and rate > 0 and amount > 0:
+            valid_fills += 1
+    return valid_fills > 0
