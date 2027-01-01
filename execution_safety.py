@@ -78,3 +78,17 @@ def is_confirmed_completed_buy(order_result: Any, order_info_response: Any) -> b
         if math.isfinite(rate) and math.isfinite(amount) and rate > 0 and amount > 0:
             valid_fills += 1
     return valid_fills > 0
+
+
+
+def has_verified_cost_basis(position: Any) -> bool:
+    """True only for a position with an explicitly verified, positive cost basis."""
+    if not isinstance(position, dict) or position.get("cost_basis_verified") is not True:
+        return False
+    try:
+        amount = float(position.get("initial_amount"))
+        cost = float(position.get("cost_thb"))
+        entry_price = float(position.get("entry_price"))
+    except (TypeError, ValueError):
+        return False
+    return all(math.isfinite(x) and x > 0 for x in (amount, cost, entry_price))
