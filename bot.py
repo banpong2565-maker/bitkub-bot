@@ -12,6 +12,7 @@ import json
 import requests
 import os
 import config
+from execution_safety import extract_fresh_thb_balance
 
 # Helper to safely format floats in logs – returns 'N/A' for None values
 
@@ -2185,19 +2186,16 @@ def execute_buy(client, notifier, opportunity, thb_balance, total_value):
     if not config.DRY_RUN and client is not None:
         try:
             fresh_balances = client.get_balances()
-            if fresh_balances.get("error") == 0:
-                fresh_result = fresh_balances.get("result", {})
-                fresh_thb = safe_float(
-                    fresh_result.get("THB", {}).get("available")
-                    if isinstance(fresh_result.get("THB"), dict)
-                    else fresh_result.get("THB", 0.0)
-                )
-                if fresh_thb >= 0:
-                    locked_vault = profit_vault.balance() if config.PROFIT_VAULT_ENABLED else 0.0
-                    thb_balance = max(fresh_thb - locked_vault, 0.0)
-                    print(f"[💰 Fresh balance] THB จริง: {fresh_thb:,.2f} | 🔒 Locked Profit: {locked_vault:,.2f} | THB ใช้เทรดได้: {thb_balance:,.2f}")
+            fresh_thb = extract_fresh_thb_balance(fresh_balances)
+            if fresh_thb is None:
+                print("[🛑 Fresh balance] BUY blocked: Bitkub returned an invalid or unsuccessful balance response; stale scan balance will not be used.")
+                return
+            locked_vault = profit_vault.balance() if config.PROFIT_VAULT_ENABLED else 0.0
+            thb_balance = max(fresh_thb - locked_vault, 0.0)
+            print(f"[💰 Fresh balance] THB จริง: {fresh_thb:,.2f} | 🔒 Locked Profit: {locked_vault:,.2f} | THB ใช้เทรดได้: {thb_balance:,.2f}")
         except Exception as e:
-            print(f"[⚠️ Fresh balance] อ่านยอด THB ล่าสุดไม่สำเร็จ ใช้ยอดจากรอบสแกน: {e}")
+            print(f"[🛑 Fresh balance] BUY blocked: could not verify current THB balance: {e}")
+            return
 
     # Final live-price anti-chase check immediately before the real BUY.
     # This closes the race where the scanner saw a good price but the market
